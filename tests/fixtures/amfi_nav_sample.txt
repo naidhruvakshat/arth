@@ -1,0 +1,58 @@
+Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date
+ 
+Open Ended Schemes(Children’s Fund - Childrens' Fund)
+ 
+Axis Mutual Fund
+ 
+135762;INF846K01WO1;-;Axis Children's Fund;Direct Plan;Growth Option;31.6418;03-Dec-2026
+135765;INF846K01WP8;-;Axis Children's Fund;Direct Plan;IDCW Option;29.1478;03-Dec-2026
+135759;INF846K01WJ1;-;Axis Children's Fund;Regular Plan;Growth Option;27.5019;03-Dec-2026
+135760;INF846K01WK9;-;Axis Children's Fund;Regular Plan;IDCW Option;25.3727;03-Dec-2026
+135764;INF846K01WR4;-;Axis Children's Fund;Direct Plan;Growth Option;32.2470;03-Dec-2026
+135763;INF846K01WS2;INF846K01WQ6;Axis Children's Fund;Direct Plan;IDCW Option;29.2029;03-Dec-2026
+135766;INF846K01WM5;-;Axis Children's Fund;Regular Plan;Growth Option;27.4985;03-Dec-2026
+135761;INF846K01WN3;INF846K01WL7;Axis Children's Fund;Regular Plan;IDCW Option;25.3497;03-Dec-2026
+Open Ended Schemes(Debt Scheme - Credit Risk Fund)
+ 
+Franklin Templeton Mutual Fund
+ 
+118553;INF090I01JL3;-;Franklin India Credit Risk Fund (No. of segregated portfolios-3);Direct Plan;;25.5650;11-Jun-2023
+118552;INF090I01JJ7;INF090I01JK5;Franklin India Credit Risk Fund (No. of segregated portfolios-3);Direct Plan;;14.0105;11-Jun-2023
+116153;INF090I01ET7;-;Franklin India Credit Risk Fund (No. of segregated portfolios-3);;;25.3348;11-Jun-2023
+116154;INF090I01ES9;INF090I01ER1;Franklin India Credit Risk Fund (No. of segregated portfolios-3);;;13.5858;11-Jun-2023
+148304;INF090I01VZ8;-;Franklin India Credit Risk Fund (No. of segregated portfolios-3);Direct Plan;Growth;0.0000;03-Dec-2026
+148303;INF090I01VX3;-;Franklin India Credit Risk Fund (No. of segregated portfolios-3);Regular Plan;Growth;0.0000;03-Dec-2026
+147956;INF090I01TK4;-;Franklin India Credit Risk Fund (No. of segregated portfolios-3);Direct Plan;;0.0000;20-Jul-2020
+147955;INF090I01TL2;-;Franklin India Credit Risk Fund (No. of segregated portfolios-3);Direct Plan;;0.0000;20-Jul-2020
+ 
+Open Ended Schemes(Debt Scheme - Low Duration Fund)
+ 
+Franklin Templeton Mutual Fund
+ 
+118530;INF090I01HG7;-;Franklin India Low Duration Fund (No. of Segregated Portfolios-2);Direct Plan;;28.6858;07-Aug-2022
+118528;INF090I01HC6;INF090I01HD4;Franklin India Low Duration Fund (No. of Segregated Portfolios-2);Direct Plan;;13.3317;07-Aug-2022
+147998;INF090I01UI6;-;Franklin India Low Duration Fund (No. of Segregated Portfolios-2);Direct Plan;;0.0000;11-Sep-2023
+ 
+Open Ended Schemes(Debt Scheme - Medium Duration Fund)
+118554;INF090I01JI9;-;Franklin India Income Opportunities Fund (no. of segregated portfolios- 2);;;26.5759;12-Dec-2021
+118555;INF090I01JG3;INF090I01JH1;Franklin India Income Opportunities Fund (no. of segregated portfolios- 2);;;12.4807;12-Dec-2021
+112304;INF090I01445;-;Franklin India Income Opportunities Fund (no. of segregated portfolios- 2);;;24.9338;12-Dec-2021
+Open Ended Schemes(Income/Debt Oriented Schemes - Corporate Bond Fund)
+ 
+Kotak Mahindra Mutual Fund
+ 
+133786;-;INF178L01BT0 ;Kotak Corporate Bond Fund;;;1202.9939;21-Oct-2016
+Open Ended Schemes(Other Scheme - Index Funds)
+ 
+HDFC Mutual Fund
+ 
+151728;INF179KC1GG9;-;HDFC BSE 500 Index Fund;Direct Plan;Growth Option;16.2633;03-Dec-2026
+151729;INF179KC1GH7;-;HDFC BSE 500 Index Fund;Regular Plan;Growth Option;15.9385;03-Dec-2026
+152713;INF179KC1IM3;HDFCNIVODG;HDFC NIFTY100 Low Volatility 30 Index Fund;Direct Plan;Growth Option;10.7249;03-Dec-2026
+152714;INF179KC1IL5;-;HDFC NIFTY100 Low Volatility 30 Index Fund;Regular Plan;Growth Option;10.5974;03-Dec-2026
+Close Ended Schemes(Income)
+ 
+IL&FS Mutual Fund (IDF)
+ 
+130565;INF613Q01025;Redeemed;IL&FS Infrastructure Debt Fund Series 1A;;;1680494.0463;31-Dec-2018
+129287;INF613Q01017;Redeemed;IL&FS Infrastructure Debt Fund Series 1A;;;1680494.0463;31-Dec-2018
