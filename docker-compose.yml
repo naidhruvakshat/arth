@@ -1,0 +1,30 @@
+# Local development services. Start with: docker compose up -d
+# Values come from .env (copy .env.example); defaults below are local-only.
+name: arth
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: arth-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-arth}
+      POSTGRES_USER: ${POSTGRES_USER:-arth}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      # host:container. Bound to 127.0.0.1 so only this machine can connect (not the LAN).
+      # Host 5433 avoids clashing with a locally installed Postgres on 5432.
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      # Named volume: data survives `docker compose down` and container rebuilds.
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Healthy only when Postgres accepts connections to our database.
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  pgdata:
