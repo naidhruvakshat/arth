@@ -1,6 +1,7 @@
 # HANDOFF
 
 Updated at the end of every session. Newest session first.
+For a step-by-step record of *how* each task was done (tools, commands, files), see [docs/BUILD_LOG.md](docs/BUILD_LOG.md).
 
 ---
 
