@@ -5,6 +5,59 @@ For a step-by-step record of *how* each task was done (tools, commands, files), 
 
 ---
 
+## Session 2: 2026-12-10 to 2026-12-11, AMFI loader built (step 1 code complete)
+
+### Done
+- **Loader** `ingestion/amfi_nav.py`: download (follows redirect, retries, 60 s timeout) -> stateful parser
+  (remembers AMC and category lines) -> quality gate (abort if no rows or >1% bad lines) -> load.
+- **Load** is one transaction: COPY into a temp staging table, then `INSERT ... ON CONFLICT (scheme_code, nav_date)
+  DO UPDATE ... WHERE <values changed>`; `RETURNING (xmax = 0)` gives inserted vs updated vs unchanged counts.
+- **Tables** (created idempotently by the loader): `raw.amfi_nav` (PK scheme_code + nav_date) and `raw.load_runs`
+  (one audit row per run, including failures).
+- `src/arth/db.py`: `get_connection()` reads `POSTGRES_*` from env or `.env`.
+- Deps added: httpx, psycopg[binary], python-dotenv.
+- **Tests: 26 pass** (17 parser tests on the real fixture, 8 integration tests that roll back, 1 smoke). Ruff clean.
+- **Real run on the live file:** run 1 inserted 14,502 rows; run 2 changed nothing (14,502 unchanged). 0 bad lines.
+- Example from the data: Axis Large Cap Fund Growth on 2026-12-09: Direct NAV 76.03 vs Regular NAV 65.32.
+- User installed DBeaver to browse the DB (connect to localhost:5433, db arth, user arth; password in `.env`;
+  a wrong port 5432 hits the old system Postgres 14 and fails auth).
+- Bug found by the integration tests and fixed: temp table `ON COMMIT DROP` survived inside an outer transaction;
+  loader now drops it explicitly.
+
+### Not done (rest of step 1)
+1. **README.md**: problem, what Arth does, mermaid architecture, how to run, 10-step roadmap.
+2. **CLAUDE.md**: full product context, rules, 10-step plan (use the original brief).
+3. **Open the pull requests** (see "Branches" below), then merge in order.
+4. Make `download_nav_file()` testable offline (inject an `httpx.MockTransport`); it is only verified against the live site.
+5. Add `docker compose` + loader instructions to the README "How to run".
+
+### Branches (stacked, all pushed): main <- feat/scaffold <- feat/postgres <- feat/amfi-nav-loader
+`main` still holds only the GitHub-created README. Decide: merge each PR into `main` in order (scaffold, then postgres,
+then loader), or one PR for the top branch.
+
+### Working agreements (from the user)
+- The user is new to these tools: explain every tool in plain words, one small step at a time, wait for confirmation.
+- After every task, append a section to `docs/BUILD_LOG.md` (tools, exact commands, files, checks, concepts).
+- Normally the **user runs git commands** and Claude only tells them what to type. In this session they asked Claude
+  to make the commits and push once; ask before doing it again.
+
+### How to run
+```bash
+cd ~/Documents/arth
+docker compose up -d --wait            # start Postgres
+uv sync                                # install dependencies
+uv run pytest                          # 26 tests
+uv run python -m ingestion.amfi_nav    # load today's NAVs (safe to run repeatedly)
+```
+
+### Open questions
+- `dim_scheme` (step 3): several scheme codes share one name/plan/option (204 cases on 2026-12-03). Keep `scheme_code`
+  as the natural key and investigate why.
+- Non-ISIN values (`Redeemed`, `HDFCNIVODG`) are currently dropped to NULL with no count in the run log. Keep raw text?
+- AMFI's `NAVAll.txt` only gives the latest NAV per scheme per day; history comes from mfapi.in (step 2).
+
+---
+
 ## Session 1: 2026-12-04 to 2026-12-08, step 1 (partly done)
 
 ### Done

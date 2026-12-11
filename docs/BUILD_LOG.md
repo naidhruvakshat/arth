@@ -530,3 +530,88 @@ It gets a new section after every task from now on.
 Added **Part 1: The big picture** to the top of this file: what Arth is (with the Priya example),
 the five-stage assembly line as a diagram, what each stage does, and why we use branches.
 The diagram is written in **Mermaid**, a text format that GitHub draws as a picture automatically.
+
+---
+
+## Task 7: The AMFI loader (branch `feat/amfi-nav-loader`)
+
+**Goal:** a program that downloads today's AMFI price file, reads it correctly, and saves it into
+Postgres, so that running it twice never creates duplicates.
+
+**Tools:** Python 3.12, `httpx` (download), `psycopg` (talk to Postgres), `python-dotenv` (read `.env`),
+pytest (tests), ruff (style).
+
+### Libraries added
+```bash
+uv add httpx "psycopg[binary]"    # edits pyproject.toml and uv.lock
+uv add python-dotenv
+```
+`psycopg[binary]` installs a pre-built version so nothing has to be compiled.
+
+### Files created
+| File | Purpose |
+|---|---|
+| `src/arth/db.py` | `get_connection()`: reads `POSTGRES_*` settings from the environment or `.env` and opens a connection. A missing password gives a clear error. |
+| `ingestion/amfi_nav.py` | download, parse, quality gate, load, run log, `main()` |
+| `tests/test_amfi_nav_parser.py` | 17 tests of the parser on the real sample (no database needed) |
+| `tests/test_amfi_nav_load.py` | 8 integration tests that load into the real Postgres |
+
+### How `ingestion/amfi_nav.py` works
+1. **`download_nav_file()`**: GET the URL, follow the redirect, retry connection errors 3 times, 60 s timeout.
+2. **`parse_nav_file()`**: reads line by line and keeps **state**. A line containing `;` is a price row; a
+   line like `Open Ended Schemes(...)` sets the current category; any other lone text line sets the current
+   fund house (AMC). Each price row gets the current AMC and category stamped on it.
+   - NAV becomes `Decimal` (exact, never float). Dates are read with a hand-written month table because
+     Python's `%b` depends on the computer's language settings.
+   - ISINs that are not `IN` + 10 letters/digits (`-`, `Redeemed`, `HDFCNIVODG`) become NULL.
+   - Bad lines are counted and skipped, not raised.
+3. **`check_quality()`** (data quality gate): stops the run if nothing parsed or if more than 1% of data lines are bad.
+4. **`load_rows()`**, all inside **one transaction**:
+   - `CREATE TEMP TABLE stg_amfi_nav` (temporary holding table),
+   - `COPY ... FROM STDIN` bulk-loads all rows into it (much faster than one INSERT per row),
+   - `INSERT ... ON CONFLICT (scheme_code, nav_date) DO UPDATE ... WHERE <something changed>` merges it into
+     `raw.amfi_nav`. This is the **upsert**. The `WHERE ... IS DISTINCT FROM` part means unchanged rows are
+     left completely alone.
+   - `RETURNING (xmax = 0)` tells us, per row, whether it was inserted (true) or updated (false), which is how
+     we count inserted / updated / unchanged.
+5. **`run()`**: writes a `running` row to `raw.load_runs` first, does the work, then marks it `success` or
+   `failed` (with the error text). The log write is outside the load transaction, so a failed load still
+   leaves a record.
+6. **`main()`**: sets up logging and returns exit code 0 or 1, which schedulers like Airflow use to know if it worked.
+
+### Tables created (`raw` schema)
+- `raw.amfi_nav`: primary key `(scheme_code, nav_date)`; columns for ISINs, name, plan, option, `nav numeric`,
+  amc, scheme_type, category, `loaded_at`, `updated_at`.
+- `raw.load_runs`: one row per run (started/finished, status, counts, error).
+
+### Commands run
+```bash
+uv run ruff format .            # auto-format
+uv run ruff check .             # lint
+uv run pytest -q                # all tests: 26 passed
+uv run python -m ingestion.amfi_nav     # the real run (twice)
+```
+`-m ingestion.amfi_nav` means "run this module as a program".
+
+### Results (live file, 2026-12-10)
+| | read | inserted | updated | unchanged |
+|---|---|---|---|---|
+| Run 1 | 14,502 | 14,502 | 0 | 0 |
+| Run 2 (same data) | 14,502 | 0 | 0 | 14,502 |
+
+Table still has 14,502 rows after both runs. Exit code 0 both times.
+
+### How the integration tests stay safe
+Each test runs inside `connection.transaction(force_rollback=True)`: everything is undone when the test
+ends, so tests never leave rows behind and never touch the real data. If Postgres isn't running, they are skipped.
+
+### Problem found by the tests, and the fix
+The temp table was set to `ON COMMIT DROP`. Inside a test (a bigger transaction that never commits) it stayed
+alive, so a second load failed with "relation already exists". The loader now runs `DROP TABLE IF EXISTS`
+before creating it and `DROP TABLE` when done, so it works inside any transaction.
+
+### Not tested yet
+`download_nav_file()` was verified only against the live site, not in an automated test.
+
+**Concepts:** idempotency / upsert, transactions (all or nothing), staging table, bulk `COPY`, state-machine
+parser, data quality gate, run log (auditability), exit codes, integration tests with rollback.
