@@ -1,9 +1,186 @@
 # Build Log: what we built, how, and with what
 
-A plain-language record of every task. For each task it shows the **tools** used,
-the **exact commands** that were run, the **files** created (with what each line is for),
-how it was **checked**, and the **concepts** behind it.
-Updated after every task. Newest task at the bottom.
+A plain-language record of the project.
+- **Part 1: The big picture.** What Arth is, how the whole system works, and why we use branches. Read this first.
+- **Part 2: Task log.** For every task: the **tools** used, the **exact commands**, the
+  **files** created (with what each line is for), how it was **checked**, and the **concepts** behind it.
+  Updated after every task. Newest task at the bottom.
+
+---
+
+# Part 1: The big picture
+
+## What we're building and why
+
+Many Indians invest in mutual funds through a **regular plan**. A regular plan quietly pays the
+agent a commission every year, taken out of the investor's money. The same fund also comes as a
+**direct plan** with no commission. Over 10-20 years the difference adds up to lakhs of rupees,
+and most people never notice.
+
+**Arth** is a website where an investor uploads their fund statement and sees, in rupees:
+- how much commission they're paying,
+- how much they'd save by switching to direct plans,
+- whether their funds secretly own the **same stocks** ("overlap": less diversification than they think),
+- how concentrated their money is in a few stocks or sectors,
+- and an **AI assistant** they can ask questions like "how much did I lose to commissions last year?"
+
+Arth only shows facts and explains them. It **never gives buy/sell advice**, because recommending
+investments in India requires SEBI registration.
+
+### A running example: Priya
+> Priya has ₹10 lakh in two **regular** plans bought through her bank's agent: *Axis Bluechip Fund*
+> and *Mirae Large Cap Fund*. She thinks she's diversified and paying nothing extra.
+
+**Illustrative maths:** ₹10 lakh growing at **12%** a year for 20 years becomes about **₹96.5 lakh**.
+At **11%**, because about 1% goes to commission, it becomes about **₹80.6 lakh**. That's roughly
+**₹16 lakh lost** to a fee she never saw a bill for. Showing this is Arth's core job.
+
+## How it works: an assembly line
+
+Raw public data comes in at the top, and answers for the investor come out at the bottom.
+
+```mermaid
+flowchart TD
+    A["1. Public fund data<br/>AMFI prices, mfapi.in history, AMC holdings"] --> B["2. Loaders (Python)<br/>download, read, save"]
+    B --> C["3. Postgres warehouse (Docker)<br/>stores everything"]
+    C --> D["4. Analysis tables (dbt)<br/>commission cost, overlap, returns"]
+    D --> E["5. Website + AI assistant<br/>investor uploads statement, asks questions"]
+```
+
+Around the line, later steps make it **run itself and stay reliable**:
+- **Airflow** runs the loaders every day.
+- **GitHub Actions** tests every change automatically.
+- **Docker + Terraform + AWS** put it on the internet.
+- **BigQuery** is a cost/speed comparison against Google's cloud warehouse.
+
+The 10-step, 30-day plan builds these stages one after another.
+
+### Stage 1: public data sources (the raw materials)
+
+| Source | What it gives | How often | Question it answers |
+|---|---|---|---|
+| **AMFI NAV file** (amfiindia.com) | Today's price (**NAV**) for every fund in India, about 14,500 fund variants | Daily | What is each fund worth today? |
+| **mfapi.in** | Full price **history** of any fund | On request | How has this fund done over 5-10 years? |
+| **AMC monthly portfolios** | The **list of stocks** each fund owns, and how much | Monthly | Which companies is my money actually in? |
+
+- **AMFI** = Association of Mutual Funds in India, the industry body. Fund companies report prices to it daily.
+- **NAV** = Net Asset Value, the price of one unit of a fund (like a share price).
+- **AMC** = Asset Management Company, a fund company like Axis or Mirae. SEBI requires them to publish holdings monthly.
+- AMFI lists **both versions** of each fund (Regular and Direct) with separate prices. Comparing them over time reveals the commission.
+
+A fourth input is private: the investor's own **CAS** (Consolidated Account Statement), a PDF from
+**CAMS** or **KFintech** (the two companies that record who owns which fund units). The investor
+uploads it themselves. We never collect anyone's data on our own.
+
+### Stage 2: the loader (the first machine)
+
+One Python file per source, starting with `ingestion/amfi_nav.py`. It runs daily and does three jobs:
+
+1. **Download** `NAVAll.txt`. Retry if the site is slow; fail with a clear error if it's down.
+2. **Parse** (read) messy text into clean, typed rows. This real line:
+   ```
+   148304;INF090I01VZ8;-;Franklin India Credit Risk Fund...;Direct Plan;Growth;0.0000;03-Dec-2026
+   ```
+   becomes one row: `scheme_code=148304, isin=INF090I01VZ8, plan=Direct Plan, option=Growth,
+   nav=0.0000, nav_date=2026-12-03, amc=Franklin Templeton Mutual Fund, category=Debt Scheme - Credit Risk Fund`.
+   - `amc` and `category` aren't on the line. They come from title lines above it, so the parser
+     remembers the last title it saw (**state machine**).
+   - Dates become real dates; junk ISINs (`-`, `Redeemed`) become empty (NULL).
+   - **Safety stop:** if more than 1% of lines don't make sense, load nothing (the format probably changed) (**data quality gate**).
+3. **Save** into the table `raw.amfi_nav`:
+   - Each row is identified by *(scheme code + date)*: update if it exists, add if not. Running it
+     10 times a day still gives exactly one row per fund per day (**idempotency / upsert**).
+   - Rows go into a temporary table first, then merge in one move, so a crash leaves nothing half-written (**transaction**).
+   - Every run writes a diary line to `raw.load_runs` (rows read, new, changed, skipped) (**lineage / auditability**).
+
+### Stage 3: the Postgres warehouse in Docker (built in Task 2)
+
+- **Postgres** is a database: it stores data in **tables** and answers questions written in **SQL**,
+  e.g. `SELECT nav FROM raw.amfi_nav WHERE scheme_code = 148304;`
+- **Docker** runs it inside a sealed box (container): one command to start, easy to wipe and rebuild,
+  and the same version on every machine.
+
+| Setting | Everyday analogy | What it does |
+|---|---|---|
+| `image: postgres:16` | The model of the appliance | Official Postgres version 16 |
+| **Volume** `pgdata` | An external hard drive plugged into the box | Data lives outside the box, so replacing the box loses nothing |
+| **Port** `127.0.0.1:5433` | The door into the box | Programs connect through door 5433, from this laptop only |
+| **Healthcheck** | Knocking to ask "are you open yet?" | Other programs wait for "healthy" before connecting |
+
+How the warehouse is organised. A **schema** is a folder for tables:
+- `raw`: data exactly as downloaded (only loaders write here).
+- `staging` / `marts`: clean, organised tables that dbt builds from `raw`.
+- The AI assistant later gets a **read-only** login: it can look, never change or delete.
+
+### Stage 4: analysis tables with dbt (step 3)
+
+Raw data is accurate but not useful as-is. **dbt** (data build tool) lets us write each calculation
+as a **SQL file** (a recipe that builds a new table). dbt runs the recipes in the right order,
+**tests** the results (e.g. "no fund has two prices on the same day"), and **documents** how every table was made.
+
+Tables are arranged as a **star schema**:
+- **Fact tables** hold numbers over time: `fact_nav_daily` (price per fund per day),
+  `fact_holding_monthly` (stocks held per fund per month).
+- **Dimension tables** hold descriptions: `dim_scheme` (name, AMC, category, direct/regular),
+  `dim_stock` (company, sector).
+- `dim_scheme` is **SCD2** (Slowly Changing Dimension type 2): when a fund is renamed or changes
+  category, the old version is kept with dates instead of overwritten, so history stays correct.
+
+| Metric table | Calculates | For Priya |
+|---|---|---|
+| Regular-vs-direct cost gap | How much slower Regular grows than Direct for the same fund; the gap is the commission | "Your Regular plans grow about 1% a year slower" |
+| Fund-pair overlap | % of two funds' money in the same stocks | "Your two funds share most of their top holdings" |
+| Rolling returns, drawdown | Return over any 1/3/5-year window; worst fall from a peak | "Here's how bumpy each fund has been" |
+| Concentration risk | Share of the portfolio in a few stocks or sectors | "About a third of your money is effectively in banks" |
+
+### Stage 5: website and AI assistant (steps 6-8)
+
+- **FastAPI is the kitchen.** It's the backend server: it receives the uploaded CAS, reads it, runs
+  calculations against the warehouse and returns results. It's an **API**, so other programs can use it too.
+- **Streamlit is the dining room.** It's the frontend: the pages the investor sees, with charts and an upload button.
+
+The investor uploads their CAS PDF and sees their report: commission paid so far and projected,
+fund overlap, concentration, and what Direct plans would have cost.
+
+**The AI assistant** is a **LangGraph text-to-SQL agent**. For a question like *"How much commission
+did I pay last year on Axis Bluechip?"*, it:
+1. understands the question,
+2. writes a SQL query,
+3. runs it on the warehouse,
+4. answers **with citations** to the table and period used.
+
+It answers from real numbers, not memory.
+
+Guardrails: **read-only** database login, **allowed tables only**, **row limits**, and **no buy/sell advice**.
+
+Quality: **evals** (test questions with known answers) run automatically on every change and **block**
+the change if answers get worse. **Langfuse tracing** records every step (question → SQL → result → answer)
+so mistakes can be investigated.
+
+## Why we use branches
+
+**Analogy:** `main` is the official, clean copy of a book. You don't scribble on it. You make a
+**photocopy** (a **branch**), write the new chapter there, and only after it's checked do you
+merge it into the official copy. The request to merge is called a **pull request (PR)**.
+
+Why bother:
+- `main` always works; half-finished work never breaks it.
+- Each change can be reviewed on its own ("this added the database", "this added the loader").
+- It's how real teams work, and hiring managers look for it.
+
+Our branches are **stacked**: each one starts from the previous one and adds one chapter:
+```
+main                          → only the README GitHub created ("# arth")
+ └─ feat/scaffold             → + project skeleton: folders, settings, quality checks
+     └─ feat/postgres         → + docker-compose.yml (the database)
+         └─ feat/amfi-nav-loader → + real AMFI sample data, HANDOFF.md, this log
+                                   (the loader code goes here next)
+```
+So the last branch contains everything, and `main` has nothing yet until the PRs are merged.
+
+---
+
+# Part 2: Task log
 
 **Quick glossary**
 
@@ -346,3 +523,95 @@ main ── feat/scaffold ── feat/postgres ── feat/amfi-nav-loader
 ## Task 5: This build log
 Created `docs/BUILD_LOG.md` (this file), at your request, so the work isn't hidden.
 It gets a new section after every task from now on.
+
+---
+
+## Task 6: Big-picture section
+Added **Part 1: The big picture** to the top of this file: what Arth is (with the Priya example),
+the five-stage assembly line as a diagram, what each stage does, and why we use branches.
+The diagram is written in **Mermaid**, a text format that GitHub draws as a picture automatically.
+
+---
+
+## Task 7: The AMFI loader (branch `feat/amfi-nav-loader`)
+
+**Goal:** a program that downloads today's AMFI price file, reads it correctly, and saves it into
+Postgres, so that running it twice never creates duplicates.
+
+**Tools:** Python 3.12, `httpx` (download), `psycopg` (talk to Postgres), `python-dotenv` (read `.env`),
+pytest (tests), ruff (style).
+
+### Libraries added
+```bash
+uv add httpx "psycopg[binary]"    # edits pyproject.toml and uv.lock
+uv add python-dotenv
+```
+`psycopg[binary]` installs a pre-built version so nothing has to be compiled.
+
+### Files created
+| File | Purpose |
+|---|---|
+| `src/arth/db.py` | `get_connection()`: reads `POSTGRES_*` settings from the environment or `.env` and opens a connection. A missing password gives a clear error. |
+| `ingestion/amfi_nav.py` | download, parse, quality gate, load, run log, `main()` |
+| `tests/test_amfi_nav_parser.py` | 17 tests of the parser on the real sample (no database needed) |
+| `tests/test_amfi_nav_load.py` | 8 integration tests that load into the real Postgres |
+
+### How `ingestion/amfi_nav.py` works
+1. **`download_nav_file()`**: GET the URL, follow the redirect, retry connection errors 3 times, 60 s timeout.
+2. **`parse_nav_file()`**: reads line by line and keeps **state**. A line containing `;` is a price row; a
+   line like `Open Ended Schemes(...)` sets the current category; any other lone text line sets the current
+   fund house (AMC). Each price row gets the current AMC and category stamped on it.
+   - NAV becomes `Decimal` (exact, never float). Dates are read with a hand-written month table because
+     Python's `%b` depends on the computer's language settings.
+   - ISINs that are not `IN` + 10 letters/digits (`-`, `Redeemed`, `HDFCNIVODG`) become NULL.
+   - Bad lines are counted and skipped, not raised.
+3. **`check_quality()`** (data quality gate): stops the run if nothing parsed or if more than 1% of data lines are bad.
+4. **`load_rows()`**, all inside **one transaction**:
+   - `CREATE TEMP TABLE stg_amfi_nav` (temporary holding table),
+   - `COPY ... FROM STDIN` bulk-loads all rows into it (much faster than one INSERT per row),
+   - `INSERT ... ON CONFLICT (scheme_code, nav_date) DO UPDATE ... WHERE <something changed>` merges it into
+     `raw.amfi_nav`. This is the **upsert**. The `WHERE ... IS DISTINCT FROM` part means unchanged rows are
+     left completely alone.
+   - `RETURNING (xmax = 0)` tells us, per row, whether it was inserted (true) or updated (false), which is how
+     we count inserted / updated / unchanged.
+5. **`run()`**: writes a `running` row to `raw.load_runs` first, does the work, then marks it `success` or
+   `failed` (with the error text). The log write is outside the load transaction, so a failed load still
+   leaves a record.
+6. **`main()`**: sets up logging and returns exit code 0 or 1, which schedulers like Airflow use to know if it worked.
+
+### Tables created (`raw` schema)
+- `raw.amfi_nav`: primary key `(scheme_code, nav_date)`; columns for ISINs, name, plan, option, `nav numeric`,
+  amc, scheme_type, category, `loaded_at`, `updated_at`.
+- `raw.load_runs`: one row per run (started/finished, status, counts, error).
+
+### Commands run
+```bash
+uv run ruff format .            # auto-format
+uv run ruff check .             # lint
+uv run pytest -q                # all tests: 26 passed
+uv run python -m ingestion.amfi_nav     # the real run (twice)
+```
+`-m ingestion.amfi_nav` means "run this module as a program".
+
+### Results (live file, 2026-12-10)
+| | read | inserted | updated | unchanged |
+|---|---|---|---|---|
+| Run 1 | 14,502 | 14,502 | 0 | 0 |
+| Run 2 (same data) | 14,502 | 0 | 0 | 14,502 |
+
+Table still has 14,502 rows after both runs. Exit code 0 both times.
+
+### How the integration tests stay safe
+Each test runs inside `connection.transaction(force_rollback=True)`: everything is undone when the test
+ends, so tests never leave rows behind and never touch the real data. If Postgres isn't running, they are skipped.
+
+### Problem found by the tests, and the fix
+The temp table was set to `ON COMMIT DROP`. Inside a test (a bigger transaction that never commits) it stayed
+alive, so a second load failed with "relation already exists". The loader now runs `DROP TABLE IF EXISTS`
+before creating it and `DROP TABLE` when done, so it works inside any transaction.
+
+### Not tested yet
+`download_nav_file()` was verified only against the live site, not in an automated test.
+
+**Concepts:** idempotency / upsert, transactions (all or nothing), staging table, bulk `COPY`, state-machine
+parser, data quality gate, run log (auditability), exit codes, integration tests with rollback.
