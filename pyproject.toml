@@ -4,7 +4,11 @@ version = "0.1.0"
 description = "Shows Indian mutual fund investors the money they quietly lose to commissions and fund overlap."
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "httpx>=0.29.0",
+    "psycopg[binary]>=3.3.10",
+    "python-dotenv>=1.2.4",
+]
 
 [dependency-groups]
 dev = [
